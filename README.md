@@ -1,151 +1,37 @@
-# Pi Launch Monitor
+# iPhone Golf Launch Monitor
 
-A DIY golf launch monitor built on a Raspberry Pi 5. Measures ball speed, launch angle, and estimated carry distance using a Doppler radar sensor and camera-based computer vision. Features a built-in 7" touchscreen for on-device display and control. Designed for portability — runs off a battery bank at the driving range with no phone or internet required.
+Turns an iPhone 240 fps slow-mo video into **ball speed**, **launch angle** and **estimated carry**.
 
----
+## How it works
+1. Finds the ball at address. Its known diameter (42.67 mm) sets the pixels-per-metre scale.
+2. Detects impact: the frame where the ball's address spot stops being bright.
+3. Tracks the ball for the next ~8 frames. A line fit gives velocity, then speed and launch angle.
+4. Simulates the flight (drag + lift, RK4) with typical tour spin for the club. A single camera can't measure spin. Calibrated against TrackMan tour averages (within ~6 yd).
 
-## Features
+## Recording setup (matters most)
+- **Side-on view**: tripod about 2–3 m away, perpendicular to the target line, ball in the lower-middle of the frame. Leave ~2 m of flight path visible in front of the ball.
+- **Phone level** (use the camera grid/level). Correct a known roll with `--tilt`.
+- **Slo-mo at 240 fps**, 1080p, **bright daylight**. A fast shutter means less blur. Use a white ball on a darker background.
+- Keep the ball and the club's path in the same plane as the focus. Don't zoom.
 
-- **Ball speed** via OmniPreSense OPS243-A Doppler radar (USB serial)
-- **Launch angle** via Raspberry Pi Camera Module 3 + OpenCV ball tracking
-- **Estimated carry distance** via physics engine (projectile motion + Magnus lift, club-based spin presets)
-- **Device leveling correction** via MPU-6050 IMU over I2C
-- **Shot history** logged to on-device SQLite database
-- **7" touchscreen UI** built with Kivy — fullscreen, touch-native, no phone required
-- **Mobile dashboard** also available via Pi hotspot for phone viewing
-
----
-
-## Hardware
-
-| Component | Purpose | Est. Cost |
-|---|---|---|
-| Raspberry Pi 5 (4GB) | Main compute | ~$60 |
-| 32GB microSD (Class A2) | OS + storage | ~$10 |
-| Pi 5 active cooler | Thermal management | ~$5 |
-| 30W USB-C PD battery bank (10,000mAh+) | Portable power | ~$30 |
-| OmniPreSense OPS243-A | Ball + club speed (radar) | ~$50 |
-| Raspberry Pi Camera Module 3 | Launch angle + ball path | ~$25 |
-| MPU-6050 IMU breakout | Device leveling | ~$5 |
-| Raspberry Pi 7" Touchscreen Display | On-device UI, DSI connection | ~$80 |
-| Weatherproof enclosure (250mm × 160mm+) | Houses Pi, screen, radar, camera | ~$20 |
-| Cables, jumper wires, breadboard | Misc wiring | ~$10 |
-
-**Estimated total: ~$295**
-
----
-
-## Software Stack
-
-- **OS:** Raspberry Pi OS Lite (64-bit, headless)
-- **Language:** Python 3.11+
-- **Key packages:** `pyserial`, `opencv-python`, `numpy`, `scipy`, `fastapi`, `uvicorn`, `kivy`
-- **Database:** SQLite (built-in)
-- **Touchscreen UI:** Kivy (fullscreen, runs natively on the 7" DSI display)
-- **Mobile UI:** React (served by FastAPI over hotspot, optional phone access)
-
----
-
-## Project Structure
-
-```
-pi-launch-monitor/
-├── README.md
-├── requirements.txt
-├── config.py                  # Club spin presets, sensor calibration values
-├── sensors/
-│   ├── radar.py               # OPS243-A serial reader + speed filtering
-│   ├── camera.py              # OpenCV ball detection + launch angle calc
-│   └── imu.py                 # MPU-6050 tilt correction
-├── physics/
-│   └── trajectory.py          # Carry distance + ball flight model
-├── api/
-│   └── main.py                # FastAPI server + shot endpoints
-├── ui/
-│   ├── app.py                 # Kivy app entry point
-│   ├── screens/
-│   │   ├── shot_view.py       # Main shot metrics screen
-│   │   ├── history.py         # Shot history swipe panel
-│   │   └── settings.py        # Club selector + calibration
-│   └── assets/                # Fonts, icons
-├── frontend/
-│   └── ...                    # React dashboard (optional mobile view)
-├── data/
-│   └── shots.db               # SQLite shot history (auto-created)
-└── scripts/
-    ├── setup.sh               # Dependency install + system config
-    └── start.sh               # Launch all services on boot
-```
-
----
-
-## Build Phases
-
-### Phase 1 — Radar
-Get the OPS243-A reading ball speeds over USB serial. Filter for golf-ball-range speeds (50–200 mph). Validate sensor output before building further.
-
-### Phase 2 — Camera + launch angle
-Mount the Pi Camera, implement OpenCV background subtraction to detect and track the ball for the first 10–15 frames post-impact. Calculate vertical departure angle from the tracked path.
-
-### Phase 3 — Physics engine
-Combine ball speed (radar) and launch angle (camera) into a trajectory model. Use club-based spin presets to estimate Magnus lift. Output estimated carry distance.
-
-### Phase 4 — Touchscreen UI
-Build the Kivy app with three screens: shot view (large metrics display), history panel, and settings (club selector + calibration). Configure Kivy to launch fullscreen on boot via `systemd`. The 7" DSI display requires no additional drivers on Pi OS.
-
-### Phase 5 — Hotspot + mobile view
-Stand up FastAPI + React dashboard as an optional secondary display. Configure Pi as a Wi-Fi hotspot (`hostapd` + `dnsmasq`) so phones can connect at the range.
-
----
-
-## Club Spin Presets
-
-Spin rate is estimated by club selection since no spin sensor is used. These defaults can be tuned in `config.py`.
-
-| Club | Backspin (RPM) |
-|---|---|
-| Driver | 2,600 |
-| 3-wood | 3,500 |
-| 5-iron | 5,000 |
-| 7-iron | 6,500 |
-| Pitching wedge | 8,500 |
-
----
-
-## Setup
-
-> Full setup instructions will be added as each phase is completed.
-
+## Use
 ```bash
-git clone https://github.com/yourusername/pi-launch-monitor.git
-cd pi-launch-monitor
-chmod +x scripts/setup.sh
-./scripts/setup.sh
+pip install -r requirements.txt
+
+# CLI
+python -m launch_monitor shot.mov --club 7i --annotate tracked.mp4
+
+# Phone upload page (computer and phone on the same Wi-Fi)
+streamlit run app.py --server.address 0.0.0.0
+# open http://<computer-ip>:8501 in Safari and pick the slow-mo from Photos
 ```
 
----
+Options: `--fps` (default 240, the *capture* rate, even when iOS exports at 30 fps), `--spin` (override rpm), `--ball X,Y,R` (manual ball location), `--thresh` (ball brightness), `--scale 0.5` (faster on 4K).
 
-## Known Limitations
+## Accuracy limits
+- Spin, side angle and club data aren't measured, so carry is an estimate.
+- A ball flying toward or away from the camera breaks the scale assumption. Keep the view side-on.
+- Driver speeds at 240 fps give only ~6–8 frames in view. A wider view gives more points.
 
-- **No spin sensor** — backspin is estimated from club presets, not measured. Carry accuracy is within ~5–8 yards for typical swing speeds.
-- **Outdoor lighting variance** — camera-based ball tracking requires tuning for different lighting conditions. Works best in daylight.
-- **Single-plane tracking** — launch angle is measured in the vertical plane only. Horizontal direction (left/right) requires a second camera angle.
-
----
-
-## Roadmap
-
-- [ ] Phase 1: Radar speed reading
-- [ ] Phase 2: Camera launch angle
-- [ ] Phase 3: Carry distance physics
-- [ ] Phase 4: Touchscreen UI (Kivy)
-- [ ] Phase 5: Hotspot + mobile dashboard
-- [ ] Phase 6 (future): 3D printed enclosure
-- [ ] Phase 7 (future): Second camera for horizontal direction
-- [ ] Phase 8 (future): Strobed IR camera for spin detection
-
----
-
-## License
-
-MIT
+## Tests
+`pytest`: synthetic slow-mo clips with known speed and angle (±4% / ±1°), plus carry against tour averages.
